@@ -3,7 +3,10 @@ from PySide6.QtCore import Qt
 import json
 import os
 
-CUSTOM_FILE = "custom_settings.json"
+CUSTOM_FILE = os.path.join(
+    os.environ.get("SS_USERDATA", os.path.dirname(os.path.abspath(__file__))),
+    "custom_settings.json",
+)
 DEFAULT_SETTINGS = {
     "eq": 0,
     "width": 0,

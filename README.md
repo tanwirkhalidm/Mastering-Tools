@@ -41,7 +41,7 @@ A lightweight desktop audio mastering application built with Python and PySide6.
 ### Step 1 — Clone the repository
 
 ```bash
-git clone https://github.com/your-username/ss-mastering.git
+git clone https://github.com/ManFNowhere/Mastering-Tools.git
 cd ss-mastering
 ```
 

@@ -8,11 +8,11 @@ build/
 dist/
 *.egg-info/
 *.egg
-*.egg-info/
-*.egg
-*.egg-info/
-*.egg
 *.egg-info
 *.spec
 *.pyc
 *.pyo
+__pycache__/
+.DS_Store
+*.swp
+*.swo

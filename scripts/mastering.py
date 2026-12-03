@@ -7,7 +7,10 @@ import pyloudnorm as pyln
 from scipy.signal import butter, sosfilt
 from scipy.ndimage import minimum_filter1d, uniform_filter1d
 
-CUSTOM_FILE = "custom_settings.json"
+CUSTOM_FILE = os.path.join(
+    os.environ.get("SS_USERDATA", os.path.dirname(os.path.abspath(__file__))),
+    "custom_settings.json",
+)
 DEFAULT_SETTINGS = {"eq": 0, "width": 0, "saturation": 0}
 
 
@@ -31,13 +34,17 @@ def _shelf_filter(samples, sr, cutoff, gain_db, shelf_type):
     return samples + freq_band * gain_linear
 
 
+def _int_dtype(sample_width):
+    return np.int32 if sample_width >= 3 else np.int16
+
+
 def apply_eq(audio: AudioSegment, amount=0):
     print("🎚️ Applying EQ (shelf)...")
     if amount == 0:
         return audio
 
     sr = audio.frame_rate
-    gain_db = amount * 0.5  # slider ±10 → ±5 dB
+    gain_db = amount * 0.5  # slider ±10 -> ±5 dB
 
     samples = np.array(audio.get_array_of_samples()).astype(np.float32)
     bit_depth = audio.sample_width * 8
@@ -53,7 +60,8 @@ def apply_eq(audio: AudioSegment, amount=0):
         s = _shelf_filter(s, sr, 8000, gain_db, "high")
         out[:, ch] = s
 
-    out_clipped = np.clip(out * max_val, -max_val, max_val - 1).astype(np.int16)
+    dtype = _int_dtype(audio.sample_width)
+    out_clipped = np.clip(out * max_val, -max_val, max_val - 1).astype(dtype)
     return AudioSegment(
         out_clipped.flatten().tobytes(),
         frame_rate=sr,
@@ -83,9 +91,10 @@ def apply_stereo_width(audio: AudioSegment, amount=0):
     left  = np.clip(mid + side, -1.0, 1.0)
     right = np.clip(mid - side, -1.0, 1.0)
 
+    dtype = _int_dtype(audio.sample_width)
     result = np.stack([left, right], axis=1) * (max_val - 1)
     return AudioSegment(
-        result.flatten().astype(np.int16).tobytes(),
+        result.flatten().astype(dtype).tobytes(),
         frame_rate=audio.frame_rate,
         sample_width=audio.sample_width,
         channels=2,
@@ -108,7 +117,8 @@ def apply_saturation(audio: AudioSegment, amount=0):
     normalizer = np.tanh(drive) + 1e-9
     shaped = np.tanh(samples_norm * drive) / normalizer
 
-    result = np.clip(shaped * (max_val - 1), -max_val, max_val - 1).astype(np.int16)
+    dtype = _int_dtype(audio.sample_width)
+    result = np.clip(shaped * (max_val - 1), -max_val, max_val - 1).astype(dtype)
     return AudioSegment(
         result.tobytes(),
         frame_rate=audio.frame_rate,
@@ -142,8 +152,9 @@ def apply_limiter(audio: AudioSegment, threshold_db=-1.0):
     g = np.stack([gain_smooth, gain_smooth], axis=1).flatten()
     limited = np.clip(samples_norm * g, -1.0, 1.0)
 
+    dtype = _int_dtype(audio.sample_width)
     return AudioSegment(
-        (limited * (max_val - 1)).astype(np.int16).tobytes(),
+        (limited * (max_val - 1)).astype(dtype).tobytes(),
         frame_rate=audio.frame_rate,
         sample_width=audio.sample_width,
         channels=audio.channels,

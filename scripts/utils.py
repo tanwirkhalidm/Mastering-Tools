@@ -15,9 +15,11 @@ def analyze_loudness(data, sample_rate=44100):
     if data.ndim == 1:
         data = np.stack([data, data], axis=1)
 
-    # If the data appears to be in int16 range, scale it
     if np.max(np.abs(data)) > 1.5:
-        data = data / 32768.0
+        peak = np.max(np.abs(data))
+        # detect int32/24-bit (>32768) vs int16
+        scale = 8388608.0 if peak > 32768.0 else 32768.0
+        data = data / scale
 
     return meter.integrated_loudness(data)
 
@@ -35,8 +37,9 @@ def analyze_peak_rms(data):
 
     # Deteksi apakah data masih dalam skala int16 atau int32 dan normalisasi
     if np.max(np.abs(data)) > 1.5:
-        print("🔧 Detected int audio, normalizing to float [-1, 1]...")
-        data = data / 32768.0  # Untuk int16
+        peak = np.max(np.abs(data))
+        scale = 8388608.0 if peak > 32768.0 else 32768.0
+        data = data / scale
 
     # Hitung Peak dan RMS dalam dBFS
     peak = np.max(np.abs(data))

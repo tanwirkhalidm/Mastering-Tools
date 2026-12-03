@@ -262,9 +262,11 @@ class _WaveformPlaceholder(QWidget):
 #  Main window
 # ─────────────────────────────────────────────────────────────
 class MasteringApp(QWidget):
-    _sig_save_progress = Signal(int, str)      # pct, message
-    _sig_save_complete = Signal(float, float)  # loudness before, after
-    _sig_save_error    = Signal(str)           # error message
+    _sig_save_progress   = Signal(int, str)      # pct, message
+    _sig_save_complete   = Signal(float, float)  # loudness before, after
+    _sig_save_error      = Signal(str)           # error message
+    _sig_mastering_error = Signal(str)           # error from mastering thread
+    _sig_inputs_enabled  = Signal(bool)          # re-enable inputs from thread
 
     def __init__(self):
         super().__init__()
@@ -281,6 +283,10 @@ class MasteringApp(QWidget):
         self._sig_save_progress.connect(self._on_save_progress)
         self._sig_save_complete.connect(self._on_save_complete)
         self._sig_save_error.connect(self._on_save_error)
+        self._sig_mastering_error.connect(
+            lambda msg: QMessageBox.critical(self, "Error", msg)
+        )
+        self._sig_inputs_enabled.connect(self.set_inputs_enabled)
 
         self._mastering_thread  = None
         self._comparison_player = None
@@ -607,19 +613,17 @@ class MasteringApp(QWidget):
             try:
                 self.original_audio, self.mastered_audio, self.last_preset = master_audio(
                     path, gain, use_eq, use_width, use_sat, platform,
-                    lambda v: self.progress.setValue(v),
+                    lambda v: self._sig_save_progress.emit(v, ""),
                 )
                 QMetaObject.invokeMethod(self, self._show_preview.__name__, Qt.QueuedConnection)
             except ValueError as e:
-                QTimer.singleShot(0, lambda: QMessageBox.critical(self, "Error", str(e)))
+                self._sig_mastering_error.emit(str(e))
             except CouldntDecodeError:
-                QTimer.singleShot(0, lambda: QMessageBox.critical(
-                    self, "Error", "Cannot decode audio file."))
+                self._sig_mastering_error.emit("Cannot decode audio file.")
             except Exception as e:
-                QTimer.singleShot(0, lambda: QMessageBox.critical(
-                    self, "Error", f"Unexpected error: {e}"))
+                self._sig_mastering_error.emit(f"Unexpected error: {e}")
             finally:
-                self.set_inputs_enabled(True)
+                self._sig_inputs_enabled.emit(True)
 
         self._mastering_thread = threading.Thread(target=run, daemon=True)
         self._mastering_thread.start()
@@ -636,7 +640,8 @@ class MasteringApp(QWidget):
         if mdata.ndim == 1:
             mdata = np.stack([mdata, mdata], axis=1)
         if np.max(np.abs(mdata)) > 1.5:
-            mdata /= 32768.0
+            peak = np.max(np.abs(mdata))
+            mdata /= (8388608.0 if peak > 32768.0 else 32768.0)
         loudness = analyze_loudness(mdata)
         hint = get_loudness_hint_for_lang(loudness, self.last_preset["target_lufs"], self.current_lang)
         self.hint_label.setText(f"  {hint}")
@@ -691,7 +696,8 @@ class MasteringApp(QWidget):
                 prog(55, "Analyzing original audio…")
                 odata = np.array(self.original_audio.get_array_of_samples()).astype(np.float32)
                 if np.max(np.abs(odata)) > 1.5:
-                    odata /= 32768.0
+                    peak = np.max(np.abs(odata))
+                    odata /= (8388608.0 if peak > 32768.0 else 32768.0)
                 if odata.ndim == 1:
                     odata = np.stack([odata, odata], axis=1)
 
@@ -738,9 +744,10 @@ class MasteringApp(QWidget):
 
     @Slot(int, str)
     def _on_save_progress(self, pct: int, msg: str):
-        self.button_save.setText(f"Saving... {pct}%")
         self.progress.setValue(pct)
-        self.label_status.setText(msg)
+        if msg:  # empty msg = mastering progress update, not save
+            self.button_save.setText(f"Saving... {pct}%")
+            self.label_status.setText(msg)
 
     @Slot(float, float)
     def _on_save_complete(self, bl: float, al: float):
