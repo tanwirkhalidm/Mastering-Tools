@@ -432,13 +432,11 @@ class MasteringApp(QWidget):
             lambda p: setattr(self, "current_platform", p)
         )
 
-        vd2 = QFrame()
-        vd2.setFrameShape(QFrame.VLine)
-        vd2.setStyleSheet(f"QFrame {{ background: {C_BORDER}; max-width: 1px; }}")
-
         self.cb_eq    = QCheckBox(self.tr("eq"))
         self.cb_width = QCheckBox(self.tr("width"))
         self.cb_sat   = QCheckBox(self.tr("saturation"))
+        self.cb_comp  = QCheckBox(self.tr("compressor"))
+        self.cb_comp.toggled.connect(self._update_gain_enabled)
 
         settings_row = QHBoxLayout()
         settings_row.setSpacing(10)
@@ -450,16 +448,15 @@ class MasteringApp(QWidget):
         settings_row.addSpacing(8)
         settings_row.addWidget(self.lbl_platform)
         settings_row.addWidget(self.platform_selector)
-        settings_row.addSpacing(8)
-        settings_row.addWidget(vd2)
-        settings_row.addSpacing(8)
-        settings_row.addWidget(self.cb_eq)
-        settings_row.addSpacing(14)
-        settings_row.addWidget(self.cb_width)
-        settings_row.addSpacing(14)
-        settings_row.addWidget(self.cb_sat)
         settings_row.addStretch()
         root.addLayout(settings_row)
+
+        effects_row = QHBoxLayout()
+        effects_row.setSpacing(24)
+        for cb in (self.cb_eq, self.cb_width, self.cb_sat, self.cb_comp):
+            effects_row.addWidget(cb)
+        effects_row.addStretch()
+        root.addLayout(effects_row)
 
         root.addWidget(_sep())
 
@@ -526,6 +523,7 @@ class MasteringApp(QWidget):
         root.addLayout(export_row)
 
         root.addStretch()
+        self._update_gain_enabled()
 
     # ── helpers ───────────────────────────────────────────────
 
@@ -537,8 +535,18 @@ class MasteringApp(QWidget):
             self.button_browse, self.entry_file, self.entry_gain,
             self.cb_eq, self.cb_width, self.cb_sat,
             self.button_process, self.platform_selector, self.button_auto,
+            self.cb_comp,
         ):
             w.setEnabled(enabled)
+        if enabled:
+            self._update_gain_enabled()
+
+    def _update_gain_enabled(self):
+        # gain only matters as drive into the compressor
+        on = self.cb_comp.isChecked()
+        for w in (self.lbl_gain, self.entry_gain, self.button_auto):
+            w.setEnabled(on)
+            w.setToolTip("" if on else self.tr("gain_needs_compressor"))
 
     def _clear_preview(self):
         if self._comparison_player is not None:
@@ -602,8 +610,9 @@ class MasteringApp(QWidget):
         if not path.lower().endswith(".wav"):
             QMessageBox.warning(self, "Error", self.tr("format_error"))
             return
+        use_comp = self.cb_comp.isChecked()
         try:
-            gain = float(self.entry_gain.text())
+            gain = float(self.entry_gain.text()) if use_comp else 0.0
             if not np.isfinite(gain):
                 raise ValueError
         except ValueError:
@@ -627,9 +636,11 @@ class MasteringApp(QWidget):
                 result = master_audio(
                     path, gain, use_eq, use_width, use_sat, platform,
                     lambda v: self._sig_save_progress.emit(v, ""),
+                    use_compressor=use_comp,
                 )
                 self.original_audio, self.mastered_audio, self.last_preset = result
-                self.last_job = {"path": path, "platform": platform, "gain": gain}
+                self.last_job = {"path": path, "platform": platform, "gain": gain,
+                                 "compressor": use_comp}
                 QMetaObject.invokeMethod(self, self._show_preview.__name__, Qt.QueuedConnection)
             except ValueError as e:
                 self._sig_mastering_error.emit(str(e))
@@ -728,6 +739,7 @@ class MasteringApp(QWidget):
                     "platform":        job["platform"],
                     "target_lufs":     target,
                     "gain_applied":    float(job["gain"]),
+                    "compressor":      job["compressor"],
                     "loudness_before": float(bl),
                     "loudness_after":  float(al),
                     "peak_before":     float(bp),
@@ -809,6 +821,8 @@ class MasteringApp(QWidget):
         self.cb_eq.setText(self.tr("eq"))
         self.cb_width.setText(self.tr("width"))
         self.cb_sat.setText(self.tr("saturation"))
+        self.cb_comp.setText(self.tr("compressor"))
+        self._update_gain_enabled()
         self.button_process.setText(self.tr("start").upper())
         self.button_save.setText(self.tr("save"))
         self.label_language.setText(self.tr("language"))

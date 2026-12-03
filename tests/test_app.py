@@ -43,8 +43,8 @@ def wav(name, subtype="PCM_16", rate=44100, data=None):
     return path
 
 
-def run(path, platform, fx=True, gain=0.0):
-    return m.master_audio(path, gain, fx, fx, fx, platform, lambda v: None)
+def run(path, platform, fx=True, gain=0.0, comp=False):
+    return m.master_audio(path, gain, fx, fx, fx, platform, lambda v: None, use_compressor=comp)
 
 
 class ChainTest(unittest.TestCase):
@@ -56,7 +56,7 @@ class ChainTest(unittest.TestCase):
                     for amount in (-10, 10):
                         with self.subTest(subtype=subtype, rate=rate, preset=name, amount=amount):
                             dialog.save_settings_to_file(dict(eq=amount, width=amount, saturation=amount))
-                            _, out, _ = run(src, name)
+                            _, out, _ = run(src, name, comp=amount > 0)
                             self.assertEqual(out.rate, preset["sample_rate"])
                             self.assertAlmostEqual(len(out.data) / out.rate, 4, delta=0.01)
                             for fmt in ("wav", "flac"):
@@ -74,6 +74,17 @@ class ChainTest(unittest.TestCase):
             _, out, _ = run(wav("wrap", subtype, data=x), "Apple Music", fx=False)
             loud = np.abs(x[:, 0]) > 0.5
             self.assertTrue(np.all(np.sign(out.data[loud, 0]) == np.sign(x[loud, 0])))
+
+    def test_compressor_is_optional(self):
+        t = np.arange(44100 * 8) / 44100
+        x = np.sin(2 * np.pi * 220 * t) * np.where(t < 4, 0.03, 0.3)
+        path = wav("comp", data=np.stack([x, x], axis=1))
+        def step(**kw):
+            out = m.master_audio(path, 0.0, False, False, False, "Spotify", lambda v: None, **kw)[1]
+            half = len(out.data) // 2
+            return 20 * np.log10(out.data[half:].std() / out.data[:half].std())
+        self.assertAlmostEqual(step(), 20.0, delta=0.5)                 # default: dynamics kept
+        self.assertLess(step(use_compressor=True), 12.0)
 
     def test_mp3(self):
         _, out, _ = run(wav("mp3src"), "Spotify")
@@ -145,8 +156,19 @@ class UiTest(unittest.TestCase):
         with open(os.path.join(TMP, "saved_metadata.json")) as f:
             meta = json.load(f)
         self.assertEqual(meta["platform"], "Apple Music")
+        self.assertFalse(meta["compressor"])
         self.assertLess(meta["peak_before"], 0.1)
         self.assertLessEqual(meta["true_peak_after"], -0.99)
+
+    def test_compressor_controls_gain(self):
+        w = self.win
+        self.assertFalse(w.cb_comp.isChecked())
+        self.assertFalse(w.entry_gain.isEnabled())
+        w.set_inputs_enabled(False)
+        w.set_inputs_enabled(True)
+        self.assertFalse(w.button_auto.isEnabled())
+        w.cb_comp.setChecked(True)
+        self.assertTrue(w.entry_gain.isEnabled() and w.button_auto.isEnabled())
 
     def test_error_popup(self):
         self.win.entry_file.setText(wav("uimono", data=np.zeros(44100) + 0.1))

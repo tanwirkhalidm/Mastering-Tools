@@ -127,6 +127,7 @@ Toggle any combination of these checkboxes:
 | **Enable EQ** | Applies a low shelf (200 Hz) and high shelf (8 kHz) filter — adds warmth and air to the mix |
 | **Stereo Width** | Widens or narrows the stereo field using M/S processing |
 | **Saturation** | Adds harmonic color and density via a tanh waveshaper |
+| **Compressor** | Off by default. Makes the sound denser but reduces dynamics. Additional Gain and Auto Gain only work when it is on |
 
 **Fine-tuning each effect:**
 
@@ -146,7 +147,7 @@ Click **Start Mastering**. A progress bar will appear while the processing chain
 
 ```
 normalize peak → EQ shelves → stereo width → saturation
-→ gain + compression → resample → LUFS normalize
+→ gain + compression (optional) → resample → LUFS normalize
 → true peak limit → TPDF dither to target bit depth
 ```
 
@@ -191,6 +192,7 @@ A `_metadata.json` file is saved alongside the audio file with full processing d
   "platform": "Spotify",
   "target_lufs": -14.0,
   "gain_applied": 2.4,
+  "compressor": true,
   "loudness_before": -16.5,
   "loudness_after": -14.0,
   "peak_before": -1.8,

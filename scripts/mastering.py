@@ -172,7 +172,7 @@ def export_audio(audio, path, fmt):
 
 # --- Main Mastering Function ---
 def master_audio(file_path, gain_db, use_eq, use_width, use_saturation, platform,
-                 progress_callback):
+                 progress_callback, use_compressor=False):
     if not np.isfinite(gain_db):
         raise ValueError("Gain must be a finite number.")
     original = load_audio(file_path)
@@ -193,7 +193,10 @@ def master_audio(file_path, gain_db, use_eq, use_width, use_saturation, platform
         data = apply_saturation(data, settings["saturation"])
     progress_callback(65)
 
-    data = apply_compressor(data * db_to_gain(gain_db), sr)
+    # Gain is the drive into the compressor. Without the compressor it has no
+    # effect, because loudness normalization sets the final level.
+    if use_compressor:
+        data = apply_compressor(data * db_to_gain(gain_db), sr)
     progress_callback(75)
 
     preset = platform_presets[platform]
