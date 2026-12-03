@@ -24,7 +24,7 @@ A lightweight desktop audio mastering application built with Python and PySide6.
 | Platform    | Target LUFS | Bit Depth | Sample Rate |
 |-------------|-------------|-----------|-------------|
 | Spotify     | −14 LUFS    | 16-bit    | 44.1 kHz    |
-| YouTube     | −13 LUFS    | 16-bit    | 48 kHz      |
+| YouTube     | −14 LUFS    | 16-bit    | 48 kHz      |
 | Apple Music | −16 LUFS    | 24-bit    | 44.1 kHz    |
 | SoundCloud  | −14 LUFS    | 16-bit    | 44.1 kHz    |
 | TikTok      | −14 LUFS    | 16-bit    | 44.1 kHz    |
@@ -42,7 +42,7 @@ A lightweight desktop audio mastering application built with Python and PySide6.
 
 ```bash
 git clone https://github.com/ManFNowhere/Mastering-Tools.git
-cd ss-mastering
+cd Mastering-Tools
 ```
 
 ### Step 2 — Run the setup script
@@ -146,8 +146,8 @@ Click **Start Mastering**. A progress bar will appear while the processing chain
 
 ```
 normalize peak → EQ shelves → stereo width → saturation
-→ dynamic compression → LUFS normalize → true peak limit
-→ resample + dither to target spec
+→ gain + compression → resample → LUFS normalize
+→ true peak limit → TPDF dither to target bit depth
 ```
 
 Processing time depends on file length and enabled effects (typically a few seconds for a 3-minute track).
@@ -196,7 +196,8 @@ A `_metadata.json` file is saved alongside the audio file with full processing d
   "peak_before": -1.8,
   "peak_after": -1.0,
   "rms_before": -19.2,
-  "rms_after": -16.1
+  "rms_after": -16.1,
+  "true_peak_after": -1.0
 }
 ```
 
@@ -255,7 +256,7 @@ open /path/to/SS-Mastering.app
 ## Project Structure
 
 ```
-ss-mastering/
+Mastering-Tools/
 ├── main.py                         # Entry point + path setup for bundled app
 ├── ui_main.py                      # Main window (MasteringApp)
 ├── lang.json                       # UI strings (en / id)
@@ -290,7 +291,7 @@ ss-mastering/
 |---------------|-----------------------------------------|
 | PySide6       | Desktop UI (Qt6)                        |
 | pyloudnorm    | ITU-R BS.1770 LUFS measurement          |
-| pydub         | Audio I/O and segment manipulation      |
+| pydub         | MP3 export through FFmpeg               |
 | numpy / scipy | DSP — shelf filters, M/S matrix, limiter|
 | sounddevice   | Real-time audio playback                |
 | soundfile     | Audio file reading and analysis         |

@@ -1,53 +1,27 @@
-import pyloudnorm as pyln
 import numpy as np
+import pyloudnorm as pyln
 
 
-def analyze_loudness(data, sample_rate=44100):
-    """
-    Calculates integrated loudness (LUFS) of the given audio data.
-    Ensures data is float32, stereo, and scaled correctly (from -1.0 to 1.0).
-    """
-    meter = pyln.Meter(sample_rate)
-    if data.dtype != np.float32:
-        data = data.astype(np.float32)
-
-    # Reshape mono to stereo and normalize if needed
+def _as_stereo_float(data):
+    data = np.asarray(data)
+    if not np.issubdtype(data.dtype, np.floating):
+        raise TypeError("Audio data must be float with full scale = 1.0")
     if data.ndim == 1:
         data = np.stack([data, data], axis=1)
+    return data
 
-    if np.max(np.abs(data)) > 1.5:
-        peak = np.max(np.abs(data))
-        # detect int32/24-bit (>32768) vs int16
-        scale = 8388608.0 if peak > 32768.0 else 32768.0
-        data = data / scale
 
-    return meter.integrated_loudness(data)
+def analyze_loudness(data, sample_rate):
+    """Integrated loudness (LUFS) of float audio with full scale = 1.0."""
+    return pyln.Meter(sample_rate).integrated_loudness(_as_stereo_float(data))
+
 
 def analyze_peak_rms(data):
-    """
-    Calculates peak and RMS (Root Mean Square) of the audio signal.
-    Returns values in dBFS.
-    """
-    # Pastikan float32
-    data = data.astype(np.float32)
-
-    # Pastikan stereo
-    if data.ndim == 1:
-        data = np.stack([data, data], axis=1)
-
-    # Deteksi apakah data masih dalam skala int16 atau int32 dan normalisasi
-    if np.max(np.abs(data)) > 1.5:
-        peak = np.max(np.abs(data))
-        scale = 8388608.0 if peak > 32768.0 else 32768.0
-        data = data / scale
-
-    # Hitung Peak dan RMS dalam dBFS
+    """Sample peak and RMS in dBFS of float audio with full scale = 1.0."""
+    data = _as_stereo_float(data)
     peak = np.max(np.abs(data))
-    rms = np.sqrt(np.mean(data**2))
-
-    peak_db = 20 * np.log10(peak + 1e-12)
-    rms_db = 20 * np.log10(rms + 1e-12)
-    return peak_db, rms_db
+    rms = np.sqrt(np.mean(data ** 2))
+    return 20 * np.log10(peak + 1e-12), 20 * np.log10(rms + 1e-12)
 
 
 def get_loudness_hint_for_lang(measured_lufs, target_lufs, lang="en"):

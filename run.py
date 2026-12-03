@@ -24,6 +24,7 @@ REQUIREMENTS = [
     "PySide6",
     "scipy",
     "Pillow",
+    'audioop-lts; python_version >= "3.13"',
 ]
 
 

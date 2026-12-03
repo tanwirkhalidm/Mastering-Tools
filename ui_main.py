@@ -8,7 +8,6 @@ _SETTINGS_PATH = os.path.join(
 import numpy as np
 import soundfile as sf
 
-from pydub import AudioSegment
 from pydub.exceptions import CouldntDecodeError
 
 from PySide6.QtWidgets import (
@@ -18,7 +17,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer, QMetaObject, Slot, Signal
 from PySide6.QtGui import QPixmap, QIcon, QPainter, QColor, QPen, QFont
 
-from scripts.mastering import master_audio
+from scripts.mastering import master_audio, export_audio, true_peak_db
 from scripts.utils import analyze_loudness, analyze_peak_rms, get_loudness_hint_for_lang
 from scripts.presets import platform_presets
 from scripts.recommender import recommend_gain
@@ -283,9 +282,7 @@ class MasteringApp(QWidget):
         self._sig_save_progress.connect(self._on_save_progress)
         self._sig_save_complete.connect(self._on_save_complete)
         self._sig_save_error.connect(self._on_save_error)
-        self._sig_mastering_error.connect(
-            lambda msg: QMessageBox.critical(self, "Error", msg)
-        )
+        self._sig_mastering_error.connect(self._on_mastering_error)
         self._sig_inputs_enabled.connect(self.set_inputs_enabled)
 
         self._mastering_thread  = None
@@ -302,16 +299,22 @@ class MasteringApp(QWidget):
 
     def load_settings(self):
         if os.path.exists(_SETTINGS_PATH):
-            with open(_SETTINGS_PATH, "r", encoding="utf-8") as f:
-                self.settings = json.load(f)
-        else:
-            self.settings = {"lang": "en"}
-            with open(_SETTINGS_PATH, "w", encoding="utf-8") as f:
-                json.dump(self.settings, f)
+            try:
+                with open(_SETTINGS_PATH, "r", encoding="utf-8") as f:
+                    self.settings = json.load(f)
+                if self.settings.get("lang") in ("en", "id"):
+                    return
+            except (OSError, ValueError, AttributeError):
+                pass
+        self.settings = {"lang": "en"}
+        self.save_settings()
 
     def save_settings(self):
-        with open(_SETTINGS_PATH, "w", encoding="utf-8") as f:
-            json.dump(self.settings, f)
+        try:
+            with open(_SETTINGS_PATH, "w", encoding="utf-8") as f:
+                json.dump(self.settings, f)
+        except OSError as e:
+            print(f"Could not save settings: {e}")
 
     def load_language(self):
         with open("lang.json", "r", encoding="utf-8") as f:
@@ -552,6 +555,8 @@ class MasteringApp(QWidget):
         self._preview_container.layout().addWidget(_WaveformPlaceholder())
         self.hint_label.hide()
         self.button_save.setEnabled(False)
+        self.original_audio = None
+        self.mastered_audio = None
         self.label_status.hide()
         self.progress.setValue(0)
         if self._mastering_thread and self._mastering_thread.is_alive():
@@ -572,7 +577,13 @@ class MasteringApp(QWidget):
             self.label_status.setText(self.tr("file_error"))
             self.label_status.show()
             return
-        result = recommend_gain(path, self.current_platform)
+        try:
+            result = recommend_gain(path, self.current_platform)
+            if not np.isfinite(result["recommended_gain"]):
+                raise ValueError("Audio is too quiet to measure its loudness.")
+        except Exception as e:
+            QMessageBox.critical(self, "Error", str(e))
+            return
         self.entry_gain.setText(f"{result['recommended_gain']:.2f}")
         self.label_status.setText(
             self.tr("gain_recommended",
@@ -593,6 +604,8 @@ class MasteringApp(QWidget):
             return
         try:
             gain = float(self.entry_gain.text())
+            if not np.isfinite(gain):
+                raise ValueError
         except ValueError:
             QMessageBox.warning(self, "Error", self.tr("invalid_gain"))
             return
@@ -611,10 +624,12 @@ class MasteringApp(QWidget):
 
         def run():
             try:
-                self.original_audio, self.mastered_audio, self.last_preset = master_audio(
+                result = master_audio(
                     path, gain, use_eq, use_width, use_sat, platform,
                     lambda v: self._sig_save_progress.emit(v, ""),
                 )
+                self.original_audio, self.mastered_audio, self.last_preset = result
+                self.last_job = {"path": path, "platform": platform, "gain": gain}
                 QMetaObject.invokeMethod(self, self._show_preview.__name__, Qt.QueuedConnection)
             except ValueError as e:
                 self._sig_mastering_error.emit(str(e))
@@ -636,13 +651,7 @@ class MasteringApp(QWidget):
         self._comparison_player = player
         self._preview_container.layout().addWidget(player)
 
-        mdata = np.array(self.mastered_audio.get_array_of_samples()).astype(np.float32)
-        if mdata.ndim == 1:
-            mdata = np.stack([mdata, mdata], axis=1)
-        if np.max(np.abs(mdata)) > 1.5:
-            peak = np.max(np.abs(mdata))
-            mdata /= (8388608.0 if peak > 32768.0 else 32768.0)
-        loudness = analyze_loudness(mdata)
+        loudness = analyze_loudness(self.mastered_audio.data, self.mastered_audio.rate)
         hint = get_loudness_hint_for_lang(loudness, self.last_preset["target_lufs"], self.current_lang)
         self.hint_label.setText(f"  {hint}")
         self.hint_label.show()
@@ -655,7 +664,7 @@ class MasteringApp(QWidget):
     # ── save ──────────────────────────────────────────────────
 
     def save_output(self):
-        if not self.mastered_audio:
+        if self.mastered_audio is None:
             return
 
         fmt_text = self.export_format.currentText()
@@ -668,12 +677,22 @@ class MasteringApp(QWidget):
             ".mp3":  "MP3 Files (*.mp3)",
         }
         path, _ = QFileDialog.getSaveFileName(
-            self, self.tr("save"), os.getcwd(), filter_map.get(ext, "WAV Files (*.wav)")
+            self, self.tr("save"),
+            os.path.splitext(self.last_job["path"])[0] + "_mastered" + ext,
+            filter_map.get(ext, "WAV Files (*.wav)")
         )
         if not path:
             return
         if not path.lower().endswith(ext):
             path += ext
+        if os.path.exists(path) and os.path.samefile(path, self.last_job["path"]):
+            QMessageBox.warning(self, "Error", "Choose a name other than the input file.")
+            return
+
+        # read everything the worker needs here, on the UI thread
+        original, mastered = self.original_audio, self.mastered_audio
+        job, target = self.last_job, float(self.last_preset["target_lufs"])
+        self.set_inputs_enabled(False)
 
         self.button_save.setEnabled(False)
         self.button_save.setStyleSheet(BTN_SAVING)
@@ -690,43 +709,32 @@ class MasteringApp(QWidget):
         def do_save():
             try:
                 prog(5, f"Exporting audio to {fmt.upper()}…")
-                self.mastered_audio.export(path, format=fmt)
-                print(f"[Save]  export done → {path}")
+                export_audio(mastered, path, fmt)
 
-                prog(55, "Analyzing original audio…")
-                odata = np.array(self.original_audio.get_array_of_samples()).astype(np.float32)
-                if np.max(np.abs(odata)) > 1.5:
-                    peak = np.max(np.abs(odata))
-                    odata /= (8388608.0 if peak > 32768.0 else 32768.0)
-                if odata.ndim == 1:
-                    odata = np.stack([odata, odata], axis=1)
+                prog(55, "Reading exported file…")
+                pdata, prate = sf.read(path, dtype="float64", always_2d=True)
 
-                prog(70, "Reading exported file…")
-                pdata, _ = sf.read(path)
-                if pdata.ndim == 1:
-                    pdata = np.stack([pdata, pdata], axis=1)
+                prog(70, "Measuring loudness (LUFS)…")
+                bl = analyze_loudness(original.data, original.rate)
+                al = analyze_loudness(pdata, prate)
 
-                prog(80, "Measuring loudness (LUFS)…")
-                bl = analyze_loudness(odata)
-                al = analyze_loudness(pdata)
-                print(f"[Save]  loudness — before: {bl:.2f} LUFS  after: {al:.2f} LUFS")
-
-                prog(90, "Measuring peak / RMS…")
-                bp, br = analyze_peak_rms(odata)
+                prog(85, "Measuring peak / RMS…")
+                bp, br = analyze_peak_rms(original.data)
                 ap, ar = analyze_peak_rms(pdata)
-                print(f"[Save]  peak — before: {bp:.2f} dB  after: {ap:.2f} dB")
+                tp = true_peak_db(pdata)
 
                 prog(97, "Writing metadata…")
                 metadata = {
-                    "platform":        self.current_platform,
-                    "target_lufs":     float(self.last_preset["target_lufs"]),
-                    "gain_applied":    float(self.entry_gain.text()),
+                    "platform":        job["platform"],
+                    "target_lufs":     target,
+                    "gain_applied":    float(job["gain"]),
                     "loudness_before": float(bl),
                     "loudness_after":  float(al),
                     "peak_before":     float(bp),
                     "peak_after":      float(ap),
                     "rms_before":      float(br),
                     "rms_after":       float(ar),
+                    "true_peak_after": float(tp),
                 }
                 meta_path = os.path.splitext(path)[0] + "_metadata.json"
                 with open(meta_path, "w") as f:
@@ -751,6 +759,7 @@ class MasteringApp(QWidget):
 
     @Slot(float, float)
     def _on_save_complete(self, bl: float, al: float):
+        self.set_inputs_enabled(True)
         self.progress.setValue(100)
         QTimer.singleShot(800, self.progress.hide)
         self.button_save.setStyleSheet(BTN_SUCCESS)
@@ -763,14 +772,26 @@ class MasteringApp(QWidget):
 
     @Slot(str)
     def _on_save_error(self, msg: str):
+        self.set_inputs_enabled(True)
         self.progress.hide()
         self._reset_save_button()
         QMessageBox.critical(self, "Save Failed", msg)
 
+    @Slot(str)
+    def _on_mastering_error(self, msg: str):
+        self.progress.hide()
+        self.label_status.hide()
+        QMessageBox.critical(self, "Error", msg)
+
     def _reset_save_button(self):
         self.button_save.setText(self.tr("save"))
         self.button_save.setStyleSheet(BTN_PRIMARY)
-        self.button_save.setEnabled(True)
+        self.button_save.setEnabled(self.mastered_audio is not None)
+
+    def closeEvent(self, event):
+        if self._comparison_player is not None:
+            self._comparison_player.cleanup()
+        super().closeEvent(event)
 
     # ── language ──────────────────────────────────────────────
 

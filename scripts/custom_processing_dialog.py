@@ -1,4 +1,4 @@
-from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout, QSlider
+from PySide6.QtWidgets import QDialog, QMessageBox, QVBoxLayout, QLabel, QPushButton, QHBoxLayout, QSlider
 from PySide6.QtCore import Qt
 import json
 import os
@@ -18,10 +18,16 @@ def save_settings_to_file(settings):
         json.dump(settings, f, indent=4)
 
 def load_settings_from_file():
-    if os.path.exists(CUSTOM_FILE):
-        with open(CUSTOM_FILE, "r") as f:
-            return json.load(f)
-    return DEFAULT_SETTINGS.copy()
+    """Saved slider values; missing or broken values fall back to the defaults."""
+    settings = DEFAULT_SETTINGS.copy()
+    try:
+        with open(CUSTOM_FILE, "r", encoding="utf-8") as f:
+            saved = json.load(f)
+        for key in settings:
+            settings[key] = max(-10, min(10, int(saved.get(key, settings[key]))))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return settings
 
 class CustomSettingsPopup(QDialog):
     def __init__(self, lang="en"):
@@ -68,15 +74,15 @@ class CustomSettingsPopup(QDialog):
     def tr(self, key):
         if self.lang == "id":
             return {
-                "eq_slider": "Penyesuaian EQ Dasar (±3 dB per langkah)",
-                "width_slider": "Kontrol Stereo Width (±1 dB balance)",
-                "sat_slider": "Tingkat Saturasi (gain + kompresi)"
+                "eq_slider": "Penyesuaian EQ Dasar (0,5 dB per langkah)",
+                "width_slider": "Kontrol Stereo Width (1 dB per langkah)",
+                "sat_slider": "Tingkat Saturasi (nilai positif saja)"
             }.get(key, key)
         else:
             return {
-                "eq_slider": "Basic EQ Adjustment (±3 dB per step)",
-                "width_slider": "Stereo Width Control (±1 dB balance)",
-                "sat_slider": "Saturation Amount (gain shift + compression)"
+                "eq_slider": "Basic EQ Adjustment (0.5 dB per step)",
+                "width_slider": "Stereo Width Control (1 dB per step)",
+                "sat_slider": "Saturation Amount (positive values only)"
             }.get(key, key)
 
     def _make_slider(self, value, on_change):
@@ -105,7 +111,11 @@ class CustomSettingsPopup(QDialog):
             "width": self.slider_width.value(),
             "saturation": self.slider_sat.value()
         }
-        save_settings_to_file(updated)
+        try:
+            save_settings_to_file(updated)
+        except OSError as e:
+            QMessageBox.critical(self, "Error", str(e))
+            return
         self.accept()
 
     def reset_to_default(self):

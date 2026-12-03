@@ -3,14 +3,12 @@ Synchronized dual-track comparison player — yellow/black theme.
 Single overlaid waveform canvas, one playback cursor, individual mute buttons.
 """
 
-from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSlider
+from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QMessageBox
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QFont
 import numpy as np
 import sounddevice as sd
-import soundfile as sf
-import io
-from pydub import AudioSegment
+from scripts.mastering import Audio, resample
 from scripts.utils import format_time
 
 WAVEFORM_RES = 1200
@@ -60,16 +58,6 @@ QPushButton {
 }
 QPushButton:hover { background: #2A2400; }
 """
-
-
-def _seg_to_float32(seg: AudioSegment):
-    buf = io.BytesIO()
-    seg.export(buf, format="wav")
-    buf.seek(0)
-    data, fs = sf.read(buf, dtype="float32")
-    if data.ndim == 1:
-        data = np.stack([data, data], axis=1)
-    return data, int(fs)
 
 
 def _precompute(data: np.ndarray, res: int):
@@ -164,11 +152,11 @@ class ComparisonWaveformWidget(QWidget):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self._emit_seek(event.x())
+            self._emit_seek(event.position().x())
 
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.LeftButton:
-            self._emit_seek(event.x())
+            self._emit_seek(event.position().x())
 
     def _emit_seek(self, x):
         prog = max(0.0, min(1.0, x / max(self.width(), 1)))
@@ -178,11 +166,13 @@ class ComparisonWaveformWidget(QWidget):
 
 
 class ComparisonPlayerWidget(QWidget):
-    def __init__(self, original_seg: AudioSegment, mastered_seg: AudioSegment, parent=None):
+    def __init__(self, original: Audio, mastered: Audio, parent=None):
         super().__init__(parent)
 
-        self._orig, self._fs = _seg_to_float32(original_seg)
-        self._mast, _        = _seg_to_float32(mastered_seg)
+        # both tracks must share one sample rate to stay in sync
+        self._fs   = mastered.rate
+        self._orig = resample(original.data, original.rate, self._fs).astype(np.float32)
+        self._mast = mastered.data.astype(np.float32)
 
         n = min(len(self._orig), len(self._mast))
         self._orig  = self._orig[:n]
@@ -266,12 +256,17 @@ class ComparisonPlayerWidget(QWidget):
         if self._pos >= self._total:
             self._pos = 0
         self._reached_end = False
+        try:
+            self._stream = sd.OutputStream(
+                samplerate=self._fs, channels=2,
+                dtype="float32", callback=self._audio_cb,
+            )
+            self._stream.start()
+        except Exception as e:
+            self._close_stream()
+            QMessageBox.warning(self, "Playback", f"Cannot play audio: {e}")
+            return
         self._playing = True
-        self._stream  = sd.OutputStream(
-            samplerate=self._fs, channels=2,
-            dtype="float32", callback=self._audio_cb,
-        )
-        self._stream.start()
         self._timer.start(60)
 
     def pause(self):
