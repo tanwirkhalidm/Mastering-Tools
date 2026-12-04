@@ -22,7 +22,7 @@ import platform
 import subprocess
 
 APP_NAME    = "SS-Mastering"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0-beta.1"
 ENTRY_POINT = "main.py"
 ICON_FILE   = "mastering_tool_icon.ico"
 

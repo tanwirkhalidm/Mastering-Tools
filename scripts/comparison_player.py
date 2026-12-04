@@ -7,9 +7,15 @@ from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushBu
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPainter, QPen, QColor, QPixmap, QFont
 import numpy as np
-import sounddevice as sd
 from scripts.mastering import Audio, resample
 from scripts.utils import format_time
+
+try:
+    import sounddevice as sd
+    SOUND_ERROR = None
+except Exception as e:      # no PortAudio or no sound server: only playback is lost
+    sd = None
+    SOUND_ERROR = str(e)
 
 WAVEFORM_RES = 1200
 
@@ -256,6 +262,9 @@ class ComparisonPlayerWidget(QWidget):
         if self._pos >= self._total:
             self._pos = 0
         self._reached_end = False
+        if sd is None:
+            QMessageBox.warning(self, "Playback", f"Cannot play audio: {SOUND_ERROR}")
+            return
         try:
             self._stream = sd.OutputStream(
                 samplerate=self._fs, channels=2,
