@@ -1,9 +1,7 @@
 name: Build SS-Mastering
 
+# Manual only: users run the app from source (see README).
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
 
 permissions:

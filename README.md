@@ -34,6 +34,8 @@ A lightweight desktop audio mastering application built with Python and PySide6.
 
 ## Installation & Setup
 
+Run SS-Mastering from source: install Python and Git, then follow the two steps below. The script installs everything else.
+
 ### Requirements
 - **Python 3.9 or newer** — [python.org/downloads](https://www.python.org/downloads/)
 - **FFmpeg** *(optional)* — required only for MP3 export
@@ -41,7 +43,7 @@ A lightweight desktop audio mastering application built with Python and PySide6.
 ### Step 1 — Clone the repository
 
 ```bash
-git clone https://github.com/ManFNowhere/Mastering-Tools.git
+git clone https://github.com/tanwirkhalidm/Mastering-Tools.git
 cd Mastering-Tools
 ```
 
